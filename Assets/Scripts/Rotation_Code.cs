@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -12,12 +13,51 @@ public class Rotation_Code : MonoBehaviour
     [Range(20f, 80f)]
     public float elevationAngle = 45f; // Locked high angle looking down into the corner (NO SIDE-ON)
 
+    [Header("Start View")]
+    [Tooltip("Horizontal angle the camera starts at. 0 = the old starting side, 180 = the opposite side.")]
+    public float startAngle = 180f;
+    [Tooltip("Swing the objects below round the target by the start angle, so they stay on the same side of the screen as before (Bob's hand, deck marker, pile).")]
+    public bool rotateHelpersWithStartAngle = true;
+    public string[] helperObjectNames = new string[] { "BobsHandPos", "Marker", "CardPile" };
+
     [Header("Zoom Settings")]
     public float maxLimit = 25f;
     public float minLimit = 1f;
     public float scrollSensitivity = 5f;
 
     private float currentX = 0f;
+
+    void Awake()
+    {
+        // Runs before every Start(), so the card pile etc. spawn in the swung-round positions
+        if (target == null || !rotateHelpersWithStartAngle || Mathf.Abs(startAngle) < 0.01f) return;
+        if (helperObjectNames == null) return;
+
+        HashSet<Transform> done = new HashSet<Transform>();
+        Vector3 center = target.transform.position;
+
+        foreach (string objectName in helperObjectNames)
+        {
+            if (string.IsNullOrWhiteSpace(objectName)) continue;
+
+            GameObject go = GameObject.Find(objectName);
+            if (go == null) continue;
+
+            Transform t = go.transform;
+            if (t == transform || t == target.transform || done.Contains(t)) continue;
+
+            // Skip anything already carried along by a parent we've rotated
+            bool parentDone = false;
+            for (Transform p = t.parent; p != null; p = p.parent)
+            {
+                if (done.Contains(p)) { parentDone = true; break; }
+            }
+            if (parentDone) continue;
+
+            t.RotateAround(center, Vector3.up, startAngle);
+            done.Add(t);
+        }
+    }
 
     void Start()
     {
@@ -27,6 +67,7 @@ public class Rotation_Code : MonoBehaviour
             return;
         }
 
+        currentX = startAngle;
         UpdateCameraTransform();
     }
 

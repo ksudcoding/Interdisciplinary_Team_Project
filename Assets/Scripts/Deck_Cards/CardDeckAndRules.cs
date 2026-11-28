@@ -162,16 +162,22 @@ public class CardDeckAndRules : MonoBehaviour
 
     public bool CanPlayActionSlowdownOnStage(string actionCardName, BoardStage targetStage)
     {
-        if (actionCardName == "Alcohol")
+        if (string.IsNullOrWhiteSpace(actionCardName)) return false;
+
+        string n = actionCardName.Trim();
+        const System.StringComparison ic = System.StringComparison.OrdinalIgnoreCase;
+
+        if (n.Equals("Alcohol", ic))
             return targetStage == BoardStage.PinkThreshold;
 
-        if (actionCardName == "Absolute Refractory Period")
+        if (n.Equals("Absolute Refractory Period", ic) || n.Equals("Absolute Refractory Pink", ic))
             return targetStage == BoardStage.PeachDepol || targetStage == BoardStage.MagentaRepol;
 
-        if (actionCardName == "Relative Refractory Period")
+        if (n.Equals("Relative Refractory Period", ic))
             return targetStage == BoardStage.BlueHyperpol;
 
-        if (actionCardName == "Demyelinated Axon" || actionCardName == "Narrow Axon")
+        if (n.Equals("Demyelinated Axon", ic) || n.Equals("Yellow Demyelinated Axon", ic) ||
+            n.Equals("Narrow Axon", ic) || n.Equals("Yellow Narrow Axon", ic))
             return targetStage == BoardStage.YellowPTrack;
 
         return false;

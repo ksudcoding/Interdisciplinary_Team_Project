@@ -71,6 +71,17 @@ public class BotController : MonoBehaviour
     [Header("Bob Hand Visuals")]
     [Tooltip("Multiplier on the card size/spacing copied from the player hand.")]
     public float bobCardScale = 1f;
+    [Tooltip("How the card sits relative to BobsHandPos. Leave as is.")]
+    public Vector3 bobCardEulerRotation = new Vector3(-90f, 0f, -180f);
+    [Tooltip("Turns all of Bob's cards around the vertical axis. Use 180 if they face the wrong way. You can also just rotate the BobsHandPos object.")]
+    public float bobCardYawOffset = 0f;
+
+    [Header("Bob Card Draw Animation")]
+    [Tooltip("Cards fly from the Deck Spawn Marker (set on GameCardManager) into Bob's hand.")]
+    public bool animateBobCardDraws = true;
+    public float bobFlyDuration = 0.35f;
+    [Tooltip("Delay between each card when several are dealt at once.")]
+    public float bobFlyStagger = 0.15f;
 
     [Header("Board Position Status")]
     public int currentIndex = 0;
@@ -601,11 +612,12 @@ public class BotController : MonoBehaviour
     // Bob's physical cards live in fixed slots so they never shuffle or re-centre
     private GameObject[] bobSlotObjects = new GameObject[0];
     private GameCard[] bobSlotCards = new GameCard[0];
+    private Transform bobCardContainer;
 
     /// <summary>
     /// Syncs Bob's physical cards with his hand data at BobsHandPos.
-    /// Cards that are still in his hand are NOT touched or moved. Played/discarded cards are
-    /// removed from their slot, and new cards are placed in the first empty slot.
+    /// Cards still in his hand are never moved. Played/discarded cards are removed from their slot,
+    /// and new cards fly from the deck marker into the first empty slot.
     /// </summary>
     public void UpdateBobVisualHand()
     {
@@ -619,7 +631,6 @@ public class BotController : MonoBehaviour
 
         int slotCount = Mathf.Max(gameCardManager.MaxTotalHandCards, allBobCards.Count);
 
-        // Slot count only changes if hand limits change: start fresh in that case
         if (bobSlotObjects.Length != slotCount)
         {
             foreach (GameObject old in bobSlotObjects)
@@ -628,7 +639,7 @@ public class BotController : MonoBehaviour
             bobSlotCards = new GameCard[slotCount];
         }
 
-        // 1. Remove visuals for cards that left Bob's hand (leave the slot empty)
+        // 1. Remove visuals for cards that left Bob's hand
         for (int i = 0; i < slotCount; i++)
         {
             if (bobSlotCards[i] != null && !allBobCards.Contains(bobSlotCards[i]))
@@ -639,7 +650,8 @@ public class BotController : MonoBehaviour
             }
         }
 
-        // 2. Place any new cards into the first empty slot
+        // 2. New cards go into the first empty slot and fly in
+        int newCardsThisUpdate = 0;
         foreach (GameCard card in allBobCards)
         {
             if (Array.IndexOf(bobSlotCards, card) >= 0) continue;
@@ -651,15 +663,16 @@ public class BotController : MonoBehaviour
             }
             if (slot < 0) break;
 
-            GameObject spawned = SpawnBobCardInSlot(card, slot, slotCount);
+            GameObject spawned = SpawnBobCardInSlot(card, slot, slotCount, newCardsThisUpdate);
             if (spawned == null) return;
 
+            newCardsThisUpdate++;
             bobSlotCards[slot] = card;
             bobSlotObjects[slot] = spawned;
         }
     }
 
-    private GameObject SpawnBobCardInSlot(GameCard cardData, int slot, int slotCount)
+    private GameObject SpawnBobCardInSlot(GameCard cardData, int slot, int slotCount, int flyOrder)
     {
         GameObject prefabToUse = (bobCardPrefab != null) ? bobCardPrefab : gameCardManager.defaultUICardPrefab;
         if (prefabToUse == null)
@@ -669,18 +682,37 @@ public class BotController : MonoBehaviour
         }
 
         CardSlotManager slots = gameCardManager.cardSlotManager;
-        Vector3 cardScale = (slots != null ? slots.cardScale : Vector3.one) * bobCardScale;
-        Quaternion worldRot = (slots != null)
-            ? slots.transform.rotation * Quaternion.Euler(slots.cardEulerRotation)
-            : Quaternion.identity;
-        Vector3 rightAxis = (slots != null) ? slots.transform.right : Vector3.right;
-        float spacing = ((slots != null) ? slots.cardSpacing : 2.0f) * bobCardScale;
+        Transform slotRef = (slots != null) ? slots.transform : null;
+
+        // Same final orientation the player's cards get (CardHover forces this on the player's cards)
+        Vector3 euler = bobCardEulerRotation;
+        if (gameCardManager.defaultUICardPrefab != null)
+        {
+            CardHover prefabHover = gameCardManager.defaultUICardPrefab.GetComponent<CardHover>();
+            if (prefabHover != null) euler = prefabHover.targetEulerRotation;
+        }
+
+        // Fixed facing taken from BobsHandPos, NOT from the camera, so it never changes when the camera turns
+        Quaternion handFrame = ((bobHandHolder != null) ? bobHandHolder.rotation : Quaternion.identity)
+                               * Quaternion.Euler(0f, bobCardYawOffset, 0f);
+        Quaternion worldRot = handFrame * Quaternion.Euler(euler);
+        Vector3 rightAxis = handFrame * Vector3.right;
+        Vector3 baseScale = (slots != null) ? slots.cardScale : Vector3.one;
+        Vector3 worldScale = ((slotRef != null) ? Vector3.Scale(slotRef.lossyScale, baseScale) : baseScale) * bobCardScale;
+        float spacing = ((slots != null) ? slots.cardSpacing : 2.0f) * ((slotRef != null) ? slotRef.lossyScale.x : 1f) * bobCardScale;
 
         Vector3 basePos = (bobHandHolder != null) ? bobHandHolder.position : transform.position + new Vector3(0, 0, 3f);
         Vector3 slotPos = basePos + rightAxis * ((slot - ((slotCount - 1) / 2.0f)) * spacing);
 
-        GameObject cardInstance = Instantiate(prefabToUse, slotPos, worldRot);
+        if (bobCardContainer == null)
+        {
+            GameObject container = new GameObject("BobHandCards");
+            bobCardContainer = container.transform;
+        }
+
+        GameObject cardInstance = Instantiate(prefabToUse, slotPos, worldRot, bobCardContainer);
         cardInstance.name = $"BOBS_CARD_{cardData.cardName}";
+        cardInstance.transform.localScale = worldScale;
 
         // Display-only: no clicking, hovering, physics or animation
         UICard ui = cardInstance.GetComponent<UICard>();
@@ -705,10 +737,38 @@ public class BotController : MonoBehaviour
         CardDisplay display = cardInstance.GetComponent<CardDisplay>() ?? cardInstance.GetComponentInChildren<CardDisplay>();
         if (display != null) display.SetCardName(cardData.cardName);
 
-        if (bobHandHolder != null)
-            cardInstance.transform.SetParent(bobHandHolder, true);
-        cardInstance.transform.localScale = cardScale;
+        // Fly in from the middle (deck marker) to its slot
+        Transform marker = gameCardManager.deckSpawnMarker;
+        if (animateBobCardDraws && marker != null)
+        {
+            cardInstance.transform.position = marker.position;
+            cardInstance.SetActive(false);
+            StartCoroutine(FlyBobCardToSlot(cardInstance, marker.position, slotPos, flyOrder * bobFlyStagger));
+        }
 
         return cardInstance;
+    }
+
+    private IEnumerator FlyBobCardToSlot(GameObject card, Vector3 from, Vector3 to, float delay)
+    {
+        if (delay > 0f) yield return new WaitForSeconds(delay);
+        if (card == null) yield break;
+
+        card.transform.position = from;
+        card.SetActive(true);
+
+        float duration = Mathf.Max(0.01f, bobFlyDuration);
+        float t = 0f;
+        while (t < duration)
+        {
+            if (card == null) yield break;
+            float k = t / duration;
+            k = k * k * (3f - 2f * k); // smooth in/out
+            card.transform.position = Vector3.Lerp(from, to, k);
+            t += Time.deltaTime;
+            yield return null;
+        }
+
+        if (card != null) card.transform.position = to;
     }
 }
